@@ -311,7 +311,7 @@ const DashboardView: React.FC<DashboardViewProps> = ({ member, onLogout, onUpdat
     let isHoliday = false;
     let isClosed = false;
 
-    if (holidayName) {
+    if (holidayName && dateStr !== '2026-12-28') {
       const lowerName = holidayName.toLowerCase();
       // Check if it's a known closed holiday or explicitly marked as closed
       const isClosedHoliday = 
