@@ -131,6 +131,31 @@ const PauseMembershipForm: React.FC<PauseMembershipFormProps> = ({ member, onClo
     (selectedInclusiveDays < MIN_PAUSE_DAYS || selectedInclusiveDays > maxPauseDays);
   const isDateSelectionInvalid = isStartOutOfRange || isEndAfterExpiry || isDurationOutOfRange;
 
+  const durationRangeLabel =
+    maxPauseDays === MIN_PAUSE_DAYS
+      ? `${MIN_PAUSE_DAYS} days inclusive`
+      : `${MIN_PAUSE_DAYS}–${maxPauseDays} days inclusive`;
+  const expiryHintSuffix =
+    hasValidExpDate && expDate ? `, ending on or before ${format(expDate, 'd MMM yyyy')}` : '';
+  const startDatePromptSuffix = !hasValidFormStart ? ' · Pick a start date first' : '';
+  const pauseDateHint = `${durationRangeLabel}${expiryHintSuffix}${startDatePromptSuffix}`;
+
+  const dateValidationWarning = isRestricted
+    ? null
+    : hasValidFormStart && parsedFormStart && isBefore(parsedFormStart, today)
+      ? 'Start date cannot be in the past.'
+      : maxAllowedStartDate && hasValidFormStart && parsedFormStart && isAfter(parsedFormStart, maxAllowedStartDate)
+        ? `Start date must leave at least ${MIN_PAUSE_DAYS} days (inclusive) before your expiry date.`
+        : isEndAfterExpiry && expDate
+          ? `End date cannot be after your expiry date (${format(expDate, 'd MMM yyyy')}).`
+          : selectedInclusiveDays !== null && selectedInclusiveDays < 1
+            ? 'End date must be on or after the start date.'
+            : isDurationOutOfRange && selectedInclusiveDays !== null
+              ? maxPauseDays === MIN_PAUSE_DAYS
+                ? `Selected pause is ${selectedInclusiveDays} ${selectedInclusiveDays === 1 ? 'day' : 'days'}; your plan allows exactly ${MIN_PAUSE_DAYS} days (inclusive).`
+                : `Selected pause is ${selectedInclusiveDays} ${selectedInclusiveDays === 1 ? 'day' : 'days'}; your plan allows ${MIN_PAUSE_DAYS}–${maxPauseDays} days (inclusive).`
+              : null;
+
   useEffect(() => {
     const fetchStatus = async () => {
       try {
@@ -332,43 +357,55 @@ const PauseMembershipForm: React.FC<PauseMembershipFormProps> = ({ member, onClo
           )}
 
           <form onSubmit={handleSubmit} className={`space-y-4 ${isRestricted ? 'opacity-50 pointer-events-none' : ''}`}>
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-[10px] font-black text-brand-textSecondary uppercase tracking-widest mb-2 ml-1">
-                  Start Date
-                </label>
-                <div className="relative">
-                  <input
-                    type="date"
-                    required
-                    min={startMinDateStr}
-                    max={startMaxDateStr}
-                    value={formData.start}
-                    onChange={(e) => handleStartDateChange(e.target.value)}
-                    className="w-full bg-brand-input border border-brand-border rounded-xl px-4 py-3 text-sm text-brand-textPrimary focus:ring-2 focus:ring-brand-accent outline-none transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-                  />
+            <div>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-[10px] font-black text-brand-textSecondary uppercase tracking-widest mb-2 ml-1">
+                    Start Date
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="date"
+                      required
+                      min={startMinDateStr}
+                      max={startMaxDateStr}
+                      value={formData.start}
+                      onChange={(e) => handleStartDateChange(e.target.value)}
+                      className="w-full bg-brand-input border border-brand-border rounded-xl px-4 py-3 text-sm text-brand-textPrimary focus:ring-2 focus:ring-brand-accent outline-none transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-black text-brand-textSecondary uppercase tracking-widest mb-2 ml-1">
+                    End Date
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="date"
+                      required
+                      disabled={!hasValidFormStart || isRestricted}
+                      min={endMinDateStr}
+                      max={endMaxDateStr}
+                      value={formData.end}
+                      onChange={(e) => {
+                        setError(null);
+                        setFormData({ ...formData, end: e.target.value });
+                      }}
+                      className="w-full bg-brand-input border border-brand-border rounded-xl px-4 py-3 text-sm text-brand-textPrimary focus:ring-2 focus:ring-brand-accent outline-none transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                    />
+                  </div>
                 </div>
               </div>
-              <div>
-                <label className="block text-[10px] font-black text-brand-textSecondary uppercase tracking-widest mb-2 ml-1">
-                  End Date
-                </label>
-                <div className="relative">
-                  <input
-                    type="date"
-                    required
-                    disabled={!hasValidFormStart || isRestricted}
-                    min={endMinDateStr}
-                    max={endMaxDateStr}
-                    value={formData.end}
-                    onChange={(e) => {
-                      setError(null);
-                      setFormData({ ...formData, end: e.target.value });
-                    }}
-                    className="w-full bg-brand-input border border-brand-border rounded-xl px-4 py-3 text-sm text-brand-textPrimary focus:ring-2 focus:ring-brand-accent outline-none transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-                  />
-                </div>
-              </div>
+              {!isRestricted && (
+                <p className="text-[10px] text-brand-textSecondary mt-1.5 ml-1 leading-relaxed">
+                  {pauseDateHint}
+                </p>
+              )}
+              {dateValidationWarning && (
+                <p className="text-brand-danger text-[11px] font-semibold bg-brand-danger/10 px-3 py-2 rounded-xl border border-brand-danger/20 mt-2">
+                  {dateValidationWarning}
+                </p>
+              )}
             </div>
 
             <div>
