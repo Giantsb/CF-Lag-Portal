@@ -3,6 +3,59 @@ import { SCRIPT_URL, WOD_SCRIPT_URL, HMO_SCRIPT_URL } from '../constants';
 import { MemberData, LoginResponse } from '../types';
 
 /**
+ * Normalizes a phone number by returning an ordered list of lookup candidates
+ * (trimmed input, digits-only, and variants with/without a leading '0' or '234' prefix).
+ */
+export function getPhoneCandidates(phone: string): string[] {
+  const trimmed = (phone || '').trim();
+  const digits = trimmed.replace(/\D/g, '');
+  const candidates: string[] = [];
+
+  const add = (value: string) => {
+    if (value && !candidates.includes(value)) {
+      candidates.push(value);
+    }
+  };
+
+  add(trimmed);
+  if (digits && digits !== trimmed) add(digits);
+
+  if (digits.startsWith('0') && digits.length === 11) {
+    add(digits.slice(1));
+  } else if (!digits.startsWith('0') && digits.length === 10) {
+    add(`0${digits}`);
+  } else if (digits.startsWith('234') && digits.length === 13) {
+    const local10 = digits.slice(3);
+    add(local10);
+    add(`0${local10}`);
+  } else if (digits.startsWith('0') && digits.length > 1) {
+    add(digits.replace(/^0+/, ''));
+  }
+
+  return candidates;
+}
+
+const PHONE_NOT_FOUND_REGEX =
+  /not\s+found|no\s+(member|user|account|record)|does\s+not\s+exist|doesn't\s+exist|unknown\s+(phone|user|member)|unregistered/i;
+
+const LOGIN_FOUND_ERROR_REGEX =
+  /invalid\s+pin|wrong\s+pin|incorrect\s+pin|pin\s+mismatch|suspended|expired/i;
+
+function isPhoneNotFoundMessage(message?: string): boolean {
+  return Boolean(message && PHONE_NOT_FOUND_REGEX.test(message));
+}
+
+function shouldRetryLogin(result: any): boolean {
+  if (!result || result.success || result.invalidPin || result.needsPin) {
+    return false;
+  }
+  if (result.message && LOGIN_FOUND_ERROR_REGEX.test(result.message)) {
+    return false;
+  }
+  return true;
+}
+
+/**
  * Common fetch wrapper for Apps Script POST requests.
  */
 async function callAppsScript(payload: any, portalType: 'member' | 'hmo' = 'member') {
@@ -81,6 +134,25 @@ async function callAppsScript(payload: any, portalType: 'member' | 'hmo' = 'memb
   }
 }
 
+async function callWithPhoneFallback(
+  payload: any,
+  portalType: 'member' | 'hmo',
+  shouldRetry: (result: any) => boolean
+) {
+  const candidates = getPhoneCandidates(payload.phone || '');
+  let lastResult: any = null;
+
+  for (const candidate of candidates) {
+    const result = await callAppsScript({ ...payload, phone: candidate }, portalType);
+    lastResult = result;
+    if (!shouldRetry(result)) {
+      return result;
+    }
+  }
+
+  return lastResult;
+}
+
 /**
  * Verifies if a phone number exists.
  * Uses the dedicated 'verifyPhone' action, with fallback to 'getMember'.
@@ -88,21 +160,29 @@ async function callAppsScript(payload: any, portalType: 'member' | 'hmo' = 'memb
 export async function verifyPhoneExists(phone: string, portalType: 'member' | 'hmo' = 'member'): Promise<{ success: boolean; error?: string }> {
   try {
     console.log(`[MembershipService] Verifying phone using "verifyPhone" on ${portalType} portal...`);
-    const result = await callAppsScript({ action: 'verifyPhone', phone: phone.trim() }, portalType);
+    const result = await callWithPhoneFallback(
+      { action: 'verifyPhone', phone },
+      portalType,
+      (res) => !(res && res.success && res.exists)
+    );
     
-    if (result.success && result.exists) {
+    if (result?.success && result?.exists) {
       return { success: true };
     } else {
       return { 
         success: false, 
-        error: result.message || 'This phone number was not found in our membership records.' 
+        error: result?.message || 'This phone number was not found in our membership records.' 
       };
     }
   } catch (err: any) {
     try {
       console.log(`[MembershipService] Fallback to "getMember" for verification...`);
-      const fallbackResult = await callAppsScript({ action: 'getMember', phone: phone.trim() }, portalType);
-      if (fallbackResult.success === true) {
+      const fallbackResult = await callWithPhoneFallback(
+        { action: 'getMember', phone },
+        portalType,
+        (res) => res?.success !== true
+      );
+      if (fallbackResult?.success === true) {
         return { success: true };
       }
     } catch (_) {}
@@ -112,13 +192,17 @@ export async function verifyPhoneExists(phone: string, portalType: 'member' | 'h
 
 export async function loginMember(phone: string, hashedPin: string, portalType: 'member' | 'hmo' = 'member'): Promise<LoginResponse> {
   try {
-    const result = await callAppsScript({
-      action: 'login',
-      phone: phone.trim(),
-      hashedPin: hashedPin
-    }, portalType);
+    const result = await callWithPhoneFallback(
+      {
+        action: 'login',
+        phone,
+        hashedPin: hashedPin
+      },
+      portalType,
+      shouldRetryLogin
+    );
 
-    if (result.success) {
+    if (result?.success) {
       if (result.invalidPin) return { success: false, error: 'Invalid PIN. Please try again.', invalidPin: true };
       if (result.needsPin) return { success: true, needsSetup: true };
       return { success: true, member: result.member };
@@ -126,9 +210,9 @@ export async function loginMember(phone: string, hashedPin: string, portalType: 
 
     return {
       success: false,
-      error: result.message || 'Login failed.',
-      needsSetup: result.needsPin,
-      invalidPin: result.invalidPin
+      error: result?.message || 'Login failed.',
+      needsSetup: result?.needsPin,
+      invalidPin: result?.invalidPin
     };
   } catch (err: any) {
     return { success: false, error: err.message || 'Login failed.' };
@@ -137,12 +221,16 @@ export async function loginMember(phone: string, hashedPin: string, portalType: 
 
 export async function createPin(phone: string, hashedPin: string, portalType: 'member' | 'hmo' = 'member'): Promise<{ success: boolean; message?: string; data?: any }> {
   try {
-    const result = await callAppsScript({
-      action: 'setupPin',
-      phone: phone.trim(),
-      hashedPin: hashedPin
-    }, portalType);
-    return { success: result.success, message: result.message, data: result.data };
+    const result = await callWithPhoneFallback(
+      {
+        action: 'setupPin',
+        phone,
+        hashedPin: hashedPin
+      },
+      portalType,
+      (res) => !res?.success && isPhoneNotFoundMessage(res?.message)
+    );
+    return { success: result?.success, message: result?.message, data: result?.data };
   } catch (err: any) {
     return { success: false, message: err.message || 'Failed to update PIN.' };
   }
@@ -150,8 +238,12 @@ export async function createPin(phone: string, hashedPin: string, portalType: 'm
 
 export async function getMemberByPhone(phone: string, portalType: 'member' | 'hmo' = 'member'): Promise<MemberData | null> {
   try {
-    const result = await callAppsScript({ action: 'getMember', phone: phone.trim() }, portalType);
-    return (result.success && result.member) ? result.member : null;
+    const result = await callWithPhoneFallback(
+      { action: 'getMember', phone },
+      portalType,
+      (res) => !(res?.success && res?.member)
+    );
+    return (result?.success && result?.member) ? result.member : null;
   } catch (err: any) {
     return null;
   }
@@ -159,12 +251,16 @@ export async function getMemberByPhone(phone: string, portalType: 'member' | 'hm
 
 export async function saveNotificationToken(phone: string, token: string, portalType: 'member' | 'hmo' = 'member'): Promise<{ success: boolean; message?: string }> {
   try {
-    const result = await callAppsScript({
-      action: 'saveNotificationToken',
-      phone: phone.trim(),
-      token: token
-    }, portalType);
-    return { success: result.success, message: result.message };
+    const result = await callWithPhoneFallback(
+      {
+        action: 'saveNotificationToken',
+        phone,
+        token: token
+      },
+      portalType,
+      (res) => !res?.success && isPhoneNotFoundMessage(res?.message)
+    );
+    return { success: result?.success, message: result?.message };
   } catch (err: any) {
     return { success: false, message: 'Failed to save token.' };
   }
@@ -193,37 +289,48 @@ export async function getPauseStatus(
     
     if (!targetUrl) return { status: 'None' };
 
-    // Sending both userId and phone for maximum compatibility with different script versions
-    const encodedPhone = encodeURIComponent(phone.trim());
-    const url = `${targetUrl}?mode=pauseStatus&userId=${encodedPhone}&phone=${encodedPhone}`;
-    
-    console.log(`[MembershipService] Checking pause status for: ${phone}`);
-    
-    const response = await fetch(url, {
-      method: 'GET',
-      redirect: 'follow'
-    });
+    const candidates = getPhoneCandidates(phone);
+    let lastResponse: { status: string; date?: string; denialNote?: string } = { status: 'None' };
 
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    
-    const result = await response.json();
-    const rawDenialNote =
-      result['Denial Note'] ??
-      result.denialNote ??
-      result.denial_note ??
-      result.note ??
-      result.reason ??
-      '';
-    const denialNote =
-      typeof rawDenialNote === 'string'
-        ? rawDenialNote.trim()
-        : String(rawDenialNote || '').trim();
+    for (const candidate of candidates) {
+      // Sending both userId and phone for maximum compatibility with different script versions
+      const encodedPhone = encodeURIComponent(candidate);
+      const url = `${targetUrl}?mode=pauseStatus&userId=${encodedPhone}&phone=${encodedPhone}`;
+      
+      console.log(`[MembershipService] Checking pause status for: ${candidate}`);
+      
+      const response = await fetch(url, {
+        method: 'GET',
+        redirect: 'follow'
+      });
 
-    return {
-      status: result.status || 'None',
-      date: result.date || '',
-      denialNote
-    };
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      
+      const result = await response.json();
+      const rawDenialNote =
+        result['Denial Note'] ??
+        result.denialNote ??
+        result.denial_note ??
+        result.note ??
+        result.reason ??
+        '';
+      const denialNote =
+        typeof rawDenialNote === 'string'
+          ? rawDenialNote.trim()
+          : String(rawDenialNote || '').trim();
+
+      lastResponse = {
+        status: result.status || 'None',
+        date: result.date || '',
+        denialNote
+      };
+
+      if (lastResponse.status !== 'None') {
+        return lastResponse;
+      }
+    }
+
+    return lastResponse;
   } catch (err: any) {
     console.error('[MembershipService] Failed to fetch pause status:', err.message);
     return { status: 'Error' };
@@ -241,12 +348,16 @@ export async function requestResetOTP(
 ): Promise<{ success: boolean; message?: string }> {
   try {
     const action = portalType === 'hmo' ? 'sendResetOTP' : 'requestResetOTP';
-    const result = await callAppsScript({
-      action: action,
-      phone: phone.trim(),
-      email: email.trim()
-    }, portalType);
-    return { success: result.success, message: result.message };
+    const result = await callWithPhoneFallback(
+      {
+        action: action,
+        phone,
+        email: email.trim()
+      },
+      portalType,
+      (res) => !res?.success && isPhoneNotFoundMessage(res?.message)
+    );
+    return { success: result?.success, message: result?.message };
   } catch (err: any) {
     return { success: false, message: err.message || 'Failed to send recovery code.' };
   }
@@ -262,14 +373,18 @@ export async function resetPinWithOTP(
   portalType: 'member' | 'hmo' = 'member'
 ): Promise<{ success: boolean; message?: string }> {
   try {
-    const result = await callAppsScript({
-      action: 'resetPinWithOTP',
-      phone: phone.trim(),
-      otp: otp.trim(),
-      newHashedPin: newHashedPin,
-      hashedPin: newHashedPin // Map to hashedPin for Workbook B (HMO) script
-    }, portalType);
-    return { success: result.success, message: result.message };
+    const result = await callWithPhoneFallback(
+      {
+        action: 'resetPinWithOTP',
+        phone,
+        otp: otp.trim(),
+        newHashedPin: newHashedPin,
+        hashedPin: newHashedPin // Map to hashedPin for Workbook B (HMO) script
+      },
+      portalType,
+      (res) => !res?.success && isPhoneNotFoundMessage(res?.message)
+    );
+    return { success: result?.success, message: result?.message };
   } catch (err: any) {
     return { success: false, message: err.message || 'Failed to reset PIN.' };
   }
@@ -285,13 +400,17 @@ export async function updateEmail(
   portalType: 'member' | 'hmo' = 'member'
 ): Promise<{ success: boolean; message?: string; updatedEmail?: string }> {
   try {
-    const result = await callAppsScript({
-      action: 'updateEmail',
-      phone: phone.trim(),
-      hashedPin: hashedPin,
-      newEmail: newEmail.trim()
-    }, portalType);
-    return { success: result.success, message: result.message, updatedEmail: result.updatedEmail };
+    const result = await callWithPhoneFallback(
+      {
+        action: 'updateEmail',
+        phone,
+        hashedPin: hashedPin,
+        newEmail: newEmail.trim()
+      },
+      portalType,
+      (res) => !res?.success && isPhoneNotFoundMessage(res?.message)
+    );
+    return { success: result?.success, message: result?.message, updatedEmail: result?.updatedEmail };
   } catch (err: any) {
     return { success: false, message: err.message || 'Failed to update email.' };
   }

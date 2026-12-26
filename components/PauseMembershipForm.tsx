@@ -14,7 +14,7 @@ import { WOD_SCRIPT_URL, SCRIPT_URL } from '../constants';
 import { getPauseStatus } from '../services/membershipService';
 import { setCachedPauseStatus } from '../utils/cache';
 import { resolveEffectivePauseStatus } from '../utils/pauseStatus';
-import { addDays, differenceInDays, format, isValid, parseISO, isBefore, startOfDay, startOfToday } from 'date-fns';
+import { addDays, differenceInDays, format, isAfter, isBefore, isValid, parseISO, startOfDay, startOfToday, subDays } from 'date-fns';
 
 const MIN_PAUSE_DAYS = 14;
 
@@ -64,7 +64,21 @@ const PauseMembershipForm: React.FC<PauseMembershipFormProps> = ({ member, onClo
 
   const maxPauseDays = getMaxPauseDays(member.package, member.duration);
   const startMinDateStr = format(today, 'yyyy-MM-dd');
-  const startMaxDateStr = hasValidExpDate && expDate && !isRestricted ? format(expDate, 'yyyy-MM-dd') : undefined;
+  const maxAllowedStartDate =
+    hasValidExpDate && expDate && !isRestricted
+      ? subDays(expDate, MIN_PAUSE_DAYS - 1)
+      : null;
+  const startMaxDateStr = maxAllowedStartDate
+    ? format(maxAllowedStartDate, 'yyyy-MM-dd')
+    : undefined;
+
+  const getEffectiveMaxEndDate = (startDate: Date): Date => {
+    const maxByPlan = addDays(startDate, maxPauseDays - 1);
+    if (hasValidExpDate && expDate && isBefore(expDate, maxByPlan)) {
+      return expDate;
+    }
+    return maxByPlan;
+  };
 
   const parsedFormStart = formData.start ? parseISO(formData.start) : null;
   const hasValidFormStart = Boolean(parsedFormStart && isValid(parsedFormStart));
@@ -72,7 +86,7 @@ const PauseMembershipForm: React.FC<PauseMembershipFormProps> = ({ member, onClo
     ? format(addDays(parsedFormStart, MIN_PAUSE_DAYS - 1), 'yyyy-MM-dd')
     : undefined;
   const endMaxDateStr = hasValidFormStart && parsedFormStart
-    ? format(addDays(parsedFormStart, maxPauseDays - 1), 'yyyy-MM-dd')
+    ? format(getEffectiveMaxEndDate(parsedFormStart), 'yyyy-MM-dd')
     : undefined;
 
   const handleStartDateChange = (nextStart: string) => {
@@ -86,7 +100,7 @@ const PauseMembershipForm: React.FC<PauseMembershipFormProps> = ({ member, onClo
     let nextEnd = formData.end;
     if (isValid(nextStartDate) && nextEnd) {
       const minEnd = format(addDays(nextStartDate, MIN_PAUSE_DAYS - 1), 'yyyy-MM-dd');
-      const maxEnd = format(addDays(nextStartDate, maxPauseDays - 1), 'yyyy-MM-dd');
+      const maxEnd = format(getEffectiveMaxEndDate(nextStartDate), 'yyyy-MM-dd');
       if (nextEnd < minEnd || nextEnd > maxEnd) {
         nextEnd = '';
       }
@@ -101,9 +115,21 @@ const PauseMembershipForm: React.FC<PauseMembershipFormProps> = ({ member, onClo
     hasValidFormStart && hasValidFormEnd && parsedFormStart && parsedFormEnd
       ? differenceInDays(parsedFormEnd, parsedFormStart) + 1
       : null;
+  const isStartOutOfRange =
+    hasValidFormStart &&
+    parsedFormStart !== null &&
+    (isBefore(parsedFormStart, today) ||
+      (maxAllowedStartDate !== null && isAfter(parsedFormStart, maxAllowedStartDate)));
+  const isEndAfterExpiry =
+    hasValidFormEnd &&
+    parsedFormEnd !== null &&
+    hasValidExpDate &&
+    expDate !== null &&
+    isAfter(parsedFormEnd, expDate);
   const isDurationOutOfRange =
     selectedInclusiveDays !== null &&
     (selectedInclusiveDays < MIN_PAUSE_DAYS || selectedInclusiveDays > maxPauseDays);
+  const isDateSelectionInvalid = isStartOutOfRange || isEndAfterExpiry || isDurationOutOfRange;
 
   useEffect(() => {
     const fetchStatus = async () => {
@@ -152,6 +178,14 @@ const PauseMembershipForm: React.FC<PauseMembershipFormProps> = ({ member, onClo
 
     if (isBefore(endDate, startDate)) {
       setError('End date must be after the start date.');
+      return;
+    }
+
+    if (maxAllowedStartDate && isAfter(startDate, maxAllowedStartDate)) {
+      return;
+    }
+
+    if (hasValidExpDate && expDate && isAfter(endDate, expDate)) {
       return;
     }
 
@@ -373,7 +407,7 @@ const PauseMembershipForm: React.FC<PauseMembershipFormProps> = ({ member, onClo
 
             <button
               type="submit"
-              disabled={submitting || isRestricted || isDurationOutOfRange}
+              disabled={submitting || isRestricted || isDateSelectionInvalid}
               className="w-full bg-brand-accent text-brand-accentText font-black py-4 rounded-2xl hover:bg-brand-accentHover transition-all shadow-lg shadow-brand-accent/20 disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.98] mt-2"
             >
               {submitting ? 'SUBMITTING...' : 'SUBMIT PAUSE REQUEST'}
