@@ -1,7 +1,7 @@
 
 import React, { useState } from 'react';
 import { LagosSkylineSvg, EyeIcon, EyeOffIcon } from './Icons';
-import { loginMember, verifyPhoneExists } from '../services/membershipService';
+import { getHashedPinCandidates, loginMember, verifyPhoneExists } from '../services/membershipService';
 import { logAnalyticsEvent } from '../services/firebase';
 import { hashPin } from '../utils/encryption';
 import { MemberData } from '../types';
@@ -74,8 +74,8 @@ const LoginView: React.FC<LoginViewProps> = ({ onSuccess, onRequireSetup, onRese
 
     setLoading(true);
     try {
-      const hashedPin = hashPin(pin, phone);
-      const result = await loginMember(phone, hashedPin, portalType);
+      const [hashedPin, ...alternateHashes] = getHashedPinCandidates(pin, phone);
+      const result = await loginMember(phone, hashedPin, portalType, alternateHashes);
       
       if (result.success && result.member) {
         localStorage.setItem('hoa_session', JSON.stringify({

@@ -27,7 +27,7 @@ import {
 } from './Icons';
 import { MemberData, PauseStatus } from '../types';
 import { logAnalyticsEvent } from '../services/firebase';
-import { getPauseStatus, updateEmail } from '../services/membershipService';
+import { getHashedPinCandidates, getPauseStatus, updateEmail } from '../services/membershipService';
 import { hashPin } from '../utils/encryption';
 import { getCachedPauseStatus, setCachedPauseStatus } from '../utils/cache';
 import { resolveEffectivePauseStatus } from '../utils/pauseStatus';
@@ -178,9 +178,9 @@ const DashboardView: React.FC<DashboardViewProps> = ({ member, onLogout, onUpdat
 
     setEmailModalLoading(true);
     try {
-      const hashedPin = hashPin(pinVerify, member.phone);
+      const [hashedPin, ...alternateHashes] = getHashedPinCandidates(pinVerify, member.phone);
       console.log(`[Dashboard] Updating email to ${newEmail} for phone ${member.phone}...`);
-      const result = await updateEmail(member.phone, hashedPin, newEmail.trim(), portalType);
+      const result = await updateEmail(member.phone, hashedPin, newEmail.trim(), portalType, alternateHashes);
 
       if (result.success) {
         logAnalyticsEvent('email_update_success', { portal: portalType });

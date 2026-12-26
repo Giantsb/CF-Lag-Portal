@@ -1,6 +1,7 @@
 
 import { SCRIPT_URL, WOD_SCRIPT_URL, HMO_SCRIPT_URL } from '../constants';
 import { MemberData, LoginResponse } from '../types';
+import { hashPin } from '../utils/encryption';
 
 /**
  * Normalizes a phone number by returning an ordered list of lookup candidates
@@ -41,8 +42,34 @@ const PHONE_NOT_FOUND_REGEX =
 const LOGIN_FOUND_ERROR_REGEX =
   /invalid\s+pin|wrong\s+pin|incorrect\s+pin|pin\s+mismatch|suspended|expired/i;
 
+const INVALID_PIN_MESSAGE_REGEX =
+  /invalid\s+pin|wrong\s+pin|incorrect\s+pin|pin\s+mismatch|verification\s+failed/i;
+
+/**
+ * Generates deduplicated PIN hashes salted with every normalized phone candidate
+ * so logins/verifications succeed even if a member switched leading-'0' format.
+ */
+export function getHashedPinCandidates(pin: string, phone: string): string[] {
+  const hashes: string[] = [];
+  for (const candidate of getPhoneCandidates(phone)) {
+    const hash = hashPin(pin, candidate);
+    if (!hashes.includes(hash)) {
+      hashes.push(hash);
+    }
+  }
+  return hashes;
+}
+
 function isPhoneNotFoundMessage(message?: string): boolean {
   return Boolean(message && PHONE_NOT_FOUND_REGEX.test(message));
+}
+
+function isInvalidPinResponse(result: any): boolean {
+  return Boolean(
+    result &&
+      (result.invalidPin ||
+        (result.message && INVALID_PIN_MESSAGE_REGEX.test(result.message)))
+  );
 }
 
 function shouldRetryLogin(result: any): boolean {
@@ -138,19 +165,21 @@ async function callWithPhoneFallback(
   payload: any,
   portalType: 'member' | 'hmo',
   shouldRetry: (result: any) => boolean
-) {
+): Promise<{ result: any; matchedPhone: string }> {
   const candidates = getPhoneCandidates(payload.phone || '');
   let lastResult: any = null;
+  let lastPhone = candidates[0] || (payload.phone || '').trim();
 
   for (const candidate of candidates) {
     const result = await callAppsScript({ ...payload, phone: candidate }, portalType);
     lastResult = result;
+    lastPhone = candidate;
     if (!shouldRetry(result)) {
-      return result;
+      return { result, matchedPhone: candidate };
     }
   }
 
-  return lastResult;
+  return { result: lastResult, matchedPhone: lastPhone };
 }
 
 /**
@@ -160,7 +189,7 @@ async function callWithPhoneFallback(
 export async function verifyPhoneExists(phone: string, portalType: 'member' | 'hmo' = 'member'): Promise<{ success: boolean; error?: string }> {
   try {
     console.log(`[MembershipService] Verifying phone using "verifyPhone" on ${portalType} portal...`);
-    const result = await callWithPhoneFallback(
+    const { result } = await callWithPhoneFallback(
       { action: 'verifyPhone', phone },
       portalType,
       (res) => !(res && res.success && res.exists)
@@ -177,7 +206,7 @@ export async function verifyPhoneExists(phone: string, portalType: 'member' | 'h
   } catch (err: any) {
     try {
       console.log(`[MembershipService] Fallback to "getMember" for verification...`);
-      const fallbackResult = await callWithPhoneFallback(
+      const { result: fallbackResult } = await callWithPhoneFallback(
         { action: 'getMember', phone },
         portalType,
         (res) => res?.success !== true
@@ -190,9 +219,14 @@ export async function verifyPhoneExists(phone: string, portalType: 'member' | 'h
   }
 }
 
-export async function loginMember(phone: string, hashedPin: string, portalType: 'member' | 'hmo' = 'member'): Promise<LoginResponse> {
+export async function loginMember(
+  phone: string,
+  hashedPin: string,
+  portalType: 'member' | 'hmo' = 'member',
+  alternateHashedPins: string[] = []
+): Promise<LoginResponse> {
   try {
-    const result = await callWithPhoneFallback(
+    let { result, matchedPhone } = await callWithPhoneFallback(
       {
         action: 'login',
         phone,
@@ -201,6 +235,24 @@ export async function loginMember(phone: string, hashedPin: string, portalType: 
       portalType,
       shouldRetryLogin
     );
+
+    if (isInvalidPinResponse(result) && alternateHashedPins.length > 0) {
+      for (const altHash of alternateHashedPins) {
+        if (!altHash || altHash === hashedPin) continue;
+        const retryResult = await callAppsScript(
+          {
+            action: 'login',
+            phone: matchedPhone,
+            hashedPin: altHash
+          },
+          portalType
+        );
+        result = retryResult;
+        if (!isInvalidPinResponse(retryResult)) {
+          break;
+        }
+      }
+    }
 
     if (result?.success) {
       if (result.invalidPin) return { success: false, error: 'Invalid PIN. Please try again.', invalidPin: true };
@@ -221,7 +273,7 @@ export async function loginMember(phone: string, hashedPin: string, portalType: 
 
 export async function createPin(phone: string, hashedPin: string, portalType: 'member' | 'hmo' = 'member'): Promise<{ success: boolean; message?: string; data?: any }> {
   try {
-    const result = await callWithPhoneFallback(
+    const { result } = await callWithPhoneFallback(
       {
         action: 'setupPin',
         phone,
@@ -238,7 +290,7 @@ export async function createPin(phone: string, hashedPin: string, portalType: 'm
 
 export async function getMemberByPhone(phone: string, portalType: 'member' | 'hmo' = 'member'): Promise<MemberData | null> {
   try {
-    const result = await callWithPhoneFallback(
+    const { result } = await callWithPhoneFallback(
       { action: 'getMember', phone },
       portalType,
       (res) => !(res?.success && res?.member)
@@ -251,7 +303,7 @@ export async function getMemberByPhone(phone: string, portalType: 'member' | 'hm
 
 export async function saveNotificationToken(phone: string, token: string, portalType: 'member' | 'hmo' = 'member'): Promise<{ success: boolean; message?: string }> {
   try {
-    const result = await callWithPhoneFallback(
+    const { result } = await callWithPhoneFallback(
       {
         action: 'saveNotificationToken',
         phone,
@@ -348,7 +400,7 @@ export async function requestResetOTP(
 ): Promise<{ success: boolean; message?: string }> {
   try {
     const action = portalType === 'hmo' ? 'sendResetOTP' : 'requestResetOTP';
-    const result = await callWithPhoneFallback(
+    const { result } = await callWithPhoneFallback(
       {
         action: action,
         phone,
@@ -373,7 +425,7 @@ export async function resetPinWithOTP(
   portalType: 'member' | 'hmo' = 'member'
 ): Promise<{ success: boolean; message?: string }> {
   try {
-    const result = await callWithPhoneFallback(
+    const { result } = await callWithPhoneFallback(
       {
         action: 'resetPinWithOTP',
         phone,
@@ -397,10 +449,11 @@ export async function updateEmail(
   phone: string,
   hashedPin: string,
   newEmail: string,
-  portalType: 'member' | 'hmo' = 'member'
+  portalType: 'member' | 'hmo' = 'member',
+  alternateHashedPins: string[] = []
 ): Promise<{ success: boolean; message?: string; updatedEmail?: string }> {
   try {
-    const result = await callWithPhoneFallback(
+    let { result, matchedPhone } = await callWithPhoneFallback(
       {
         action: 'updateEmail',
         phone,
@@ -410,6 +463,26 @@ export async function updateEmail(
       portalType,
       (res) => !res?.success && isPhoneNotFoundMessage(res?.message)
     );
+
+    if (!result?.success && isInvalidPinResponse(result) && alternateHashedPins.length > 0) {
+      for (const altHash of alternateHashedPins) {
+        if (!altHash || altHash === hashedPin) continue;
+        const retryResult = await callAppsScript(
+          {
+            action: 'updateEmail',
+            phone: matchedPhone,
+            hashedPin: altHash,
+            newEmail: newEmail.trim()
+          },
+          portalType
+        );
+        result = retryResult;
+        if (retryResult?.success || !isInvalidPinResponse(retryResult)) {
+          break;
+        }
+      }
+    }
+
     return { success: result?.success, message: result?.message, updatedEmail: result?.updatedEmail };
   } catch (err: any) {
     return { success: false, message: err.message || 'Failed to update email.' };
