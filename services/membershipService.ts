@@ -174,7 +174,10 @@ export async function saveNotificationToken(phone: string, token: string, portal
  * Fetches the status of the most recent pause request for a member.
  * Uses GET request as per the Google Apps Script doGet implementation.
  */
-export async function getPauseStatus(phone: string, portalType: 'member' | 'hmo' = 'member'): Promise<{ status: string; date?: string }> {
+export async function getPauseStatus(
+  phone: string,
+  portalType: 'member' | 'hmo' = 'member'
+): Promise<{ status: string; date?: string; denialNote?: string }> {
   // Demo Mode Bypass
   if (phone === '08000000000') {
     return { status: 'Pending', date: '2026-03-02' };
@@ -204,9 +207,22 @@ export async function getPauseStatus(phone: string, portalType: 'member' | 'hmo'
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     
     const result = await response.json();
+    const rawDenialNote =
+      result['Denial Note'] ??
+      result.denialNote ??
+      result.denial_note ??
+      result.note ??
+      result.reason ??
+      '';
+    const denialNote =
+      typeof rawDenialNote === 'string'
+        ? rawDenialNote.trim()
+        : String(rawDenialNote || '').trim();
+
     return {
       status: result.status || 'None',
-      date: result.date || ''
+      date: result.date || '',
+      denialNote
     };
   } catch (err: any) {
     console.error('[MembershipService] Failed to fetch pause status:', err.message);

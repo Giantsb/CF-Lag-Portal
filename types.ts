@@ -50,4 +50,5 @@ export interface PauseStatusResponse {
   success: boolean;
   status: PauseStatus;
   message?: string;
+  denialNote?: string;
 }

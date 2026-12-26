@@ -160,6 +160,7 @@ export function setCachedWodHistory(history: WodEntry[], ttlMs: number = WOD_CAC
 export interface PauseStatusCachePayload {
   status: string;
   date?: string;
+  denialNote?: string;
 }
 
 export function getCachedPauseStatus(phone?: string): CacheEntry<PauseStatusCachePayload> | null {

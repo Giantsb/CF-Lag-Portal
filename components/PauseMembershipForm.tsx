@@ -12,17 +12,21 @@ import {
 import { MemberData, PauseStatus } from '../types';
 import { WOD_SCRIPT_URL, SCRIPT_URL } from '../constants';
 import { getPauseStatus } from '../services/membershipService';
-import { differenceInDays, parseISO, isAfter, isBefore, startOfToday } from 'date-fns';
+import { setCachedPauseStatus } from '../utils/cache';
+import { resolveEffectivePauseStatus } from '../utils/pauseStatus';
+import { differenceInDays, isValid, parseISO, isBefore, startOfDay, startOfToday } from 'date-fns';
 
 interface PauseMembershipFormProps {
   member: MemberData;
   onClose: () => void;
+  onStatusChange?: (status: PauseStatus, date?: string, denialNote?: string) => void;
 }
 
 const REASONS = ['Travel', 'Medical', 'Work', 'Other'];
 
-const PauseMembershipForm: React.FC<PauseMembershipFormProps> = ({ member, onClose }) => {
+const PauseMembershipForm: React.FC<PauseMembershipFormProps> = ({ member, onClose, onStatusChange }) => {
   const [status, setStatus] = useState<PauseStatus>('None');
+  const [denialNote, setDenialNote] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -37,15 +41,31 @@ const PauseMembershipForm: React.FC<PauseMembershipFormProps> = ({ member, onClo
   });
 
   const today = startOfToday();
-  const expDate = parseISO(member.expirationDate);
-  const diffDays = differenceInDays(expDate, today);
-  const isRestricted = diffDays <= 7;
+  const rawExp = (member.expirationDate || '').trim();
+  const parsedIsoExp = rawExp && rawExp !== 'N/A' ? parseISO(rawExp) : null;
+  const expDate =
+    parsedIsoExp && isValid(parsedIsoExp)
+      ? startOfDay(parsedIsoExp)
+      : rawExp && rawExp !== 'N/A'
+        ? startOfDay(new Date(rawExp))
+        : null;
+  const hasValidExpDate = Boolean(expDate && isValid(expDate));
+  const diffDays = hasValidExpDate && expDate ? differenceInDays(expDate, today) : null;
+  const isRestricted = diffDays !== null && diffDays < 14;
 
   useEffect(() => {
     const fetchStatus = async () => {
       try {
         const result = await getPauseStatus(member.phone);
-        setStatus(result.status as PauseStatus);
+        if (result.status !== 'Error') {
+          const dateStr = result.date || '';
+          const effectiveStatus = resolveEffectivePauseStatus(result.status, dateStr) as PauseStatus;
+          const nextDenialNote = effectiveStatus === 'Denied' ? (result.denialNote || '') : '';
+          setStatus(effectiveStatus);
+          setDenialNote(nextDenialNote);
+          setCachedPauseStatus(member.phone, { status: effectiveStatus, date: dateStr, denialNote: nextDenialNote });
+          onStatusChange?.(effectiveStatus, dateStr, nextDenialNote);
+        }
       } catch (err) {
         console.error('Failed to fetch pause status:', err);
       } finally {
@@ -104,8 +124,12 @@ const PauseMembershipForm: React.FC<PauseMembershipFormProps> = ({ member, onClo
 
       const result = await response.json();
       if (result.success) {
+        const submittedAt = new Date().toISOString();
         setSuccess(true);
         setStatus('Pending');
+        setDenialNote('');
+        setCachedPauseStatus(member.phone, { status: 'Pending', date: submittedAt, denialNote: '' });
+        onStatusChange?.('Pending', submittedAt, '');
       } else {
         setError(result.message || 'Failed to submit request.');
       }
@@ -169,13 +193,36 @@ const PauseMembershipForm: React.FC<PauseMembershipFormProps> = ({ member, onClo
         </div>
       ) : (
         <>
+          {status === 'Denied' && (
+            <div className="bg-brand-danger/10 border border-brand-danger/25 p-4 rounded-2xl mb-4 flex gap-3 items-start">
+              <AlertCircleIcon className="w-5 h-5 text-brand-danger shrink-0 mt-0.5" />
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="text-brand-danger font-bold text-xs uppercase tracking-wider">Previous Request Denied</p>
+                {denialNote ? (
+                  <p className="text-brand-textPrimary text-xs leading-relaxed break-words">
+                    {denialNote}
+                  </p>
+                ) : (
+                  <p className="text-brand-textSecondary text-xs leading-relaxed">
+                    Your previous pause request was denied.
+                  </p>
+                )}
+                {!isRestricted && (
+                  <p className="text-brand-textSecondary text-[11px] leading-snug pt-0.5">
+                    You can submit a new request below.
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
           {isRestricted ? (
             <div className="bg-brand-danger/10 border border-brand-danger/20 p-6 rounded-2xl mb-6 flex gap-4">
               <AlertCircleIcon className="w-6 h-6 text-brand-danger shrink-0" />
               <div>
                 <p className="text-brand-danger font-bold text-sm">Requests Unavailable</p>
                 <p className="text-brand-textSecondary text-xs mt-1">
-                  Pause requests cannot be submitted within 7 days of your membership expiry ({member.expirationDate}).
+                  Pause requests cannot be submitted when your membership expires in less than 2 weeks ({member.expirationDate}).
                 </p>
               </div>
             </div>

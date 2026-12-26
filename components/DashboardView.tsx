@@ -30,6 +30,7 @@ import { logAnalyticsEvent } from '../services/firebase';
 import { getPauseStatus, updateEmail } from '../services/membershipService';
 import { hashPin } from '../utils/encryption';
 import { getCachedPauseStatus, setCachedPauseStatus } from '../utils/cache';
+import { resolveEffectivePauseStatus } from '../utils/pauseStatus';
 import ThemeToggle from './ThemeToggle';
 import ThemeToggleSwitch from './ThemeToggleSwitch';
 import WodContainer from './WodContainer';
@@ -83,7 +84,9 @@ const DashboardView: React.FC<DashboardViewProps> = ({ member, onLogout, onUpdat
   const [currentView, setCurrentView] = useState<'dashboard' | 'schedule' | 'policies' | 'wod'>('dashboard');
   const [isPoliciesExpanded, setIsPoliciesExpanded] = useState(false);
   const cachedPause = getCachedPauseStatus(member.phone);
-  const [pauseStatus, setPauseStatus] = useState<string>(cachedPause?.data.status || 'None');
+  const [pauseStatus, setPauseStatus] = useState<string>(
+    cachedPause ? resolveEffectivePauseStatus(cachedPause.data.status, cachedPause.data.date) : 'None'
+  );
   const [pauseDate, setPauseDate] = useState<string>(cachedPause?.data.date || '');
 
   // Email update states
@@ -214,39 +217,13 @@ const DashboardView: React.FC<DashboardViewProps> = ({ member, onLogout, onUpdat
       
       try {
         const result = await getPauseStatus(member.phone, portalType);
-        let status = result.status;
-        const dateStr = result.date;
-
-        // Auto-hide Approved/Denied statuses after 7 days to keep dashboard clean
-        if ((status === 'Approved' || status === 'Denied') && dateStr) {
-          try {
-            // Handle various date formats from Google Sheets
-            let requestDate: Date;
-            if (dateStr.includes('T')) {
-              requestDate = parseISO(dateStr);
-            } else {
-              // Replace dashes with slashes for better cross-browser support if needed, 
-              // but new Date() usually handles YYYY-MM-DD fine.
-              requestDate = new Date(dateStr);
-            }
-            
-            if (isValid(requestDate)) {
-              const today = new Date();
-              // Use differenceInCalendarDays for more predictable "day-to-day" comparison
-              const daysSinceRequest = Math.abs(differenceInCalendarDays(today, requestDate));
-              
-              if (daysSinceRequest >= 7) {
-                status = 'None'; // Hide the badge
-              }
-            }
-          } catch (e) {
-            console.error("Error parsing pause date for auto-hide logic:", e);
-          }
-        }
+        const dateStr = result.date || '';
+        const status = resolveEffectivePauseStatus(result.status, dateStr);
+        const denialNote = status === 'Denied' ? (result.denialNote || '') : '';
 
         setPauseStatus(status);
-        setPauseDate(dateStr || '');
-        setCachedPauseStatus(member.phone, { status, date: dateStr || '' });
+        setPauseDate(dateStr);
+        setCachedPauseStatus(member.phone, { status, date: dateStr, denialNote });
       } catch (err) {
         // If fetch fails, keep cached value without error flashing
         if (!cachedPause) {
@@ -903,7 +880,7 @@ const DashboardView: React.FC<DashboardViewProps> = ({ member, onLogout, onUpdat
                                   <li>• Freeze requests must be submitted <strong>before</strong> the planned break.</li>
                                   <li>• Only <strong>active memberships</strong> may be paused.</li>
                                   <li>• Approved pauses extend the membership by the same number of days.</li>
-                                  <li>• Freeze requests will <strong>not</strong> be granted if submitted within <strong>7 days</strong> of the membership’s expiration or renewal date.</li>
+                                  <li>• Freeze requests will <strong>not</strong> be granted if submitted <strong>less than 2 weeks (14 days)</strong> before the membership’s expiration or renewal date.</li>
                                 </ul>
                             </div>
 
@@ -1185,7 +1162,14 @@ const DashboardView: React.FC<DashboardViewProps> = ({ member, onLogout, onUpdat
       {showPauseModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
           <div className="bg-brand-dark w-full max-w-md rounded-3xl border border-brand-border p-8 shadow-2xl relative overflow-hidden">
-            <PauseMembershipForm member={member} onClose={() => setShowPauseModal(false)} />
+            <PauseMembershipForm
+              member={member}
+              onClose={() => setShowPauseModal(false)}
+              onStatusChange={(nextStatus, nextDate) => {
+                setPauseStatus(nextStatus);
+                setPauseDate(nextDate || '');
+              }}
+            />
           </div>
         </div>
       )}
