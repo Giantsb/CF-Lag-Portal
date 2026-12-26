@@ -397,7 +397,7 @@ const PauseMembershipForm: React.FC<PauseMembershipFormProps> = ({ member, onClo
                 </div>
               </div>
               {!isRestricted && (
-                <p className="text-[10px] text-brand-textSecondary mt-1.5 ml-1 leading-relaxed">
+                <p className="text-[10px] font-medium text-yellow-600 dark:text-yellow-400 mt-1.5 ml-1 leading-relaxed">
                   {pauseDateHint}
                 </p>
               )}
