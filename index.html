@@ -64,8 +64,76 @@
       --card-header-bg: #f1f5f9;
     }
     
+    html,
+    body {
+      margin: 0;
+      min-height: 100%;
+      background-color: var(--bg-primary);
+      color: var(--text-primary);
+      font-family: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
     body {
       transition: background-color 0.3s ease, color 0.3s ease;
+    }
+
+    .startup-fallback {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background-color: var(--bg-primary);
+      color: var(--text-primary);
+      box-sizing: border-box;
+    }
+
+    .startup-fallback-card {
+      width: 100%;
+      max-width: 420px;
+      background-color: var(--bg-secondary);
+      border: 1px solid var(--border-color);
+      border-radius: 16px;
+      padding: 24px;
+      text-align: center;
+      box-sizing: border-box;
+    }
+
+    .startup-fallback-title {
+      margin: 0 0 10px;
+      font-size: 20px;
+      font-weight: 700;
+    }
+
+    .startup-fallback-text {
+      margin: 0 0 16px;
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--text-secondary);
+    }
+
+    .startup-fallback-detail {
+      margin: 0 0 16px;
+      font-size: 12px;
+      line-height: 1.4;
+      color: var(--text-secondary);
+      background-color: var(--surface-highlight);
+      border: 1px solid var(--border-color);
+      border-radius: 10px;
+      padding: 8px 10px;
+      word-break: break-word;
+    }
+
+    .startup-fallback-btn {
+      width: 100%;
+      border: 0;
+      border-radius: 12px;
+      padding: 12px 16px;
+      font-size: 14px;
+      font-weight: 700;
+      background-color: var(--accent);
+      color: var(--accent-text);
+      cursor: pointer;
     }
 
     /* Custom Animations */
@@ -445,30 +513,88 @@
     }
   </script>
 
-  <!-- Import maps for modules -->
-  <script type="importmap">
-{
-  "imports": {
-    "react": "https://esm.sh/react@18.2.0",
-    "react-dom/client": "https://esm.sh/react-dom@18.2.0/client",
-    "crypto-js": "https://esm.sh/crypto-js@4.2.0",
-    "firebase/app": "https://esm.sh/firebase@10.8.0/app?deps=firebase@10.8.0",
-    "firebase/messaging": "https://esm.sh/firebase@10.8.0/messaging?deps=firebase@10.8.0",
-    "firebase/auth": "https://esm.sh/firebase@10.8.0/auth?deps=firebase@10.8.0",
-    "firebase/firestore": "https://esm.sh/firebase@10.8.0/firestore?deps=firebase@10.8.0",
-    "firebase/analytics": "https://esm.sh/firebase@10.8.0/analytics?deps=firebase@10.8.0",
-    "date-fns": "https://esm.sh/date-fns@3.3.1",
-    "react-dom/": "https://esm.sh/react-dom@^19.2.3/",
-    "react/": "https://esm.sh/react@^19.2.3/",
-    "firebase/": "https://esm.sh/firebase@^12.7.0/"
-  }
-}
-</script>
 <link rel="stylesheet" href="/index.css">
 </head>
 
 <body class="bg-brand-black text-brand-textPrimary overscroll-none">
   <div id="root"></div>
+
+  <noscript>
+    <div class="startup-fallback">
+      <div class="startup-fallback-card">
+        <h1 class="startup-fallback-title">JavaScript required</h1>
+        <p class="startup-fallback-text">Please enable JavaScript in your browser settings to open the CrossFit Lagos portal.</p>
+      </div>
+    </div>
+  </noscript>
+
+  <script>
+    (function () {
+      var shown = false;
+
+      function showStartupFallback(title, message, detail) {
+        if (shown || window.__HOA_APP_MOUNTED__) return;
+        var root = document.getElementById('root');
+        if (!root || root.childNodes.length > 0) return;
+        shown = true;
+
+        var wrapper = document.createElement('div');
+        wrapper.className = 'startup-fallback';
+
+        var card = document.createElement('div');
+        card.className = 'startup-fallback-card';
+
+        var heading = document.createElement('h1');
+        heading.className = 'startup-fallback-title';
+        heading.textContent = title;
+        card.appendChild(heading);
+
+        var body = document.createElement('p');
+        body.className = 'startup-fallback-text';
+        body.textContent = message;
+        card.appendChild(body);
+
+        if (detail) {
+          var detailEl = document.createElement('p');
+          detailEl.className = 'startup-fallback-detail';
+          detailEl.textContent = detail;
+          card.appendChild(detailEl);
+        }
+
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'startup-fallback-btn';
+        button.textContent = 'Reload Page';
+        button.onclick = function () {
+          window.location.reload();
+        };
+        card.appendChild(button);
+
+        wrapper.appendChild(card);
+        root.appendChild(wrapper);
+      }
+
+      window.addEventListener('error', function (event) {
+        if (window.__HOA_APP_MOUNTED__) return;
+        var msg = event && event.message ? String(event.message) : '';
+        showStartupFallback(
+          'Unable to load portal',
+          'Something interrupted the portal while starting. Please reload, turn off any VPN/ad blocker, or try Wi-Fi or another network.',
+          msg
+        );
+      });
+
+      window.setTimeout(function () {
+        if (!window.__HOA_APP_MOUNTED__) {
+          showStartupFallback(
+            'Portal is taking too long to load',
+            'Your browser or network may be blocking a required file. Please reload, update your browser/iOS, or try Wi-Fi or another network.',
+            ''
+          );
+        }
+      }, 9000);
+    })();
+  </script>
 
   <script type="module" src="/index.tsx"></script>
 </body>

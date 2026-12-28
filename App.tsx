@@ -23,9 +23,40 @@ interface SplashState {
   canSkip: boolean;
 }
 
-const prefersReducedMotion = () =>
-  typeof window !== 'undefined' &&
-  window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+const safeStorageGet = (key: string): string | null => {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+};
+
+const safeStorageSet = (key: string, value: string): void => {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage access failures in restricted browsing modes
+  }
+};
+
+const safeStorageRemove = (key: string): void => {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Ignore storage access failures in restricted browsing modes
+  }
+};
+
+const prefersReducedMotion = () => {
+  try {
+    return (
+      typeof window !== 'undefined' &&
+      Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+    );
+  } catch {
+    return false;
+  }
+};
 
 const shouldShowLaunchSplash = () => {
   if (typeof window === 'undefined') return false;
@@ -79,8 +110,13 @@ function App() {
 
   // Initialize Theme
   useEffect(() => {
-    const storedTheme = localStorage.getItem('theme');
-    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const storedTheme = safeStorageGet('theme');
+    let prefersDark = false;
+    try {
+      prefersDark = Boolean(window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+    } catch {
+      prefersDark = true;
+    }
     const theme = storedTheme || (prefersDark ? 'dark' : 'light');
     document.documentElement.setAttribute('data-theme', theme);
   }, []);
@@ -117,20 +153,18 @@ function App() {
   // Check for persisted session via LocalStorage with instant cache hydration & background fetch
   useEffect(() => {
     const checkSession = async () => {
-      const localSession = localStorage.getItem('hoa_session');
-      if (!localSession) {
-        setIsSessionLoading(false);
-        return;
-      }
-
       try {
+        const localSession = safeStorageGet('hoa_session');
+        if (!localSession) {
+          return;
+        }
+
         const session = JSON.parse(localSession);
         const portalType = session.portalType || 'member';
 
         if (session.expiry <= new Date().getTime()) {
-          localStorage.removeItem('hoa_session');
+          safeStorageRemove('hoa_session');
           clearCachedMember();
-          setIsSessionLoading(false);
           return;
         }
 
@@ -153,7 +187,7 @@ function App() {
             setViewState(ViewState.DASHBOARD);
           } else if (!hasDisplayedFromCache) {
             // Only clear session if we have no cached profile and the backend says not found
-            localStorage.removeItem('hoa_session');
+            safeStorageRemove('hoa_session');
             clearCachedMember();
           }
         } catch (fetchErr) {
@@ -162,7 +196,7 @@ function App() {
         }
       } catch (e) {
         console.error('[App] Failed to parse session:', e);
-        localStorage.removeItem('hoa_session');
+        safeStorageRemove('hoa_session');
       } finally {
         setIsSessionLoading(false);
       }
@@ -209,7 +243,7 @@ function App() {
   );
 
   const handleLoginSuccess = (data: MemberData, portalType: 'member' | 'hmo' = 'member') => {
-    localStorage.setItem('hoa_session', JSON.stringify({
+    safeStorageSet('hoa_session', JSON.stringify({
        phone: data.phone.replace(/[\s\-\(\)]/g, ''),
        portalType: portalType,
        expiry: new Date().getTime() + (30 * 24 * 60 * 60 * 1000)
@@ -224,14 +258,14 @@ function App() {
     setSetupPhone(phone);
     setIsResetMode(false);
     setViewState(ViewState.SETUP_PIN);
-    localStorage.setItem('hoa_portal_type', portalType);
+    safeStorageSet('hoa_portal_type', portalType);
   };
 
   const handleResetPin = (phone: string, portalType: 'member' | 'hmo' = 'member') => {
     setSetupPhone(phone);
     setIsResetMode(true);
     setViewState(ViewState.SETUP_PIN);
-    localStorage.setItem('hoa_portal_type', portalType);
+    safeStorageSet('hoa_portal_type', portalType);
   };
 
   const handleLogout = () => {
@@ -243,7 +277,7 @@ function App() {
       mode: 'launch',
       canSkip: false,
     });
-    localStorage.removeItem('hoa_session');
+    safeStorageRemove('hoa_session');
     clearCachedMember();
     setMemberData(null);
     setSetupPhone('');
@@ -252,7 +286,7 @@ function App() {
   };
 
   const handleSetupSuccess = (member: MemberData) => {
-    const portalType = localStorage.getItem('hoa_portal_type') || 'member';
+    const portalType = safeStorageGet('hoa_portal_type') || 'member';
     const wasReset = isResetMode;
 
     setCachedMember(member);
@@ -261,14 +295,14 @@ function App() {
     setSetupPhone('');
     setIsResetMode(false);
 
-    localStorage.setItem('hoa_session', JSON.stringify({
+    safeStorageSet('hoa_session', JSON.stringify({
        phone: member.phone.replace(/[\s\-\(\)]/g, ''),
        portalType: portalType,
        expiry: new Date().getTime() + (30 * 24 * 60 * 60 * 1000)
     }));
 
     // Clean up temporary portal type
-    localStorage.removeItem('hoa_portal_type');
+    safeStorageRemove('hoa_portal_type');
 
     triggerLoginTransition(member, !wasReset);
   };
