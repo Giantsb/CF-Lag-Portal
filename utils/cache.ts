@@ -108,15 +108,29 @@ export function getCachedMember(expectedPhone?: string): CacheEntry<MemberData> 
   const cached = getCache<MemberData>(CACHE_KEYS.MEMBER);
   if (!cached || !cached.data) return null;
 
-  if (expectedPhone) {
-    const cleanExpected = expectedPhone.replace(/[\s\-\(\)\+]/g, '').slice(-10);
-    const cleanCached = (cached.data.phone || '').toString().replace(/[\s\-\(\)\+]/g, '').slice(-10);
+  const normalizedData: MemberData = {
+    firstName: cached.data.firstName == null ? '' : String(cached.data.firstName),
+    lastName: cached.data.lastName == null ? '' : String(cached.data.lastName),
+    email: cached.data.email == null ? '' : String(cached.data.email),
+    phone: cached.data.phone == null ? '' : String(cached.data.phone),
+    package: cached.data.package == null ? '' : String(cached.data.package),
+    amount: cached.data.amount == null ? '' : String(cached.data.amount),
+    duration: cached.data.duration == null ? '' : String(cached.data.duration),
+    startDate: cached.data.startDate == null ? '' : String(cached.data.startDate),
+    expirationDate: cached.data.expirationDate == null ? '' : String(cached.data.expirationDate),
+    status: cached.data.status == null ? '' : String(cached.data.status),
+    pauseDays: cached.data.pauseDays == null ? '' : String(cached.data.pauseDays)
+  };
+
+  if (expectedPhone !== undefined && expectedPhone !== null) {
+    const cleanExpected = String(expectedPhone).replace(/[\s\-\(\)\+]/g, '').slice(-10);
+    const cleanCached = normalizedData.phone.replace(/[\s\-\(\)\+]/g, '').slice(-10);
     if (cleanExpected && cleanCached && cleanExpected !== cleanCached) {
       return null;
     }
   }
 
-  return cached;
+  return { ...cached, data: normalizedData };
 }
 
 export function setCachedMember(member: MemberData): void {
@@ -164,12 +178,14 @@ export interface PauseStatusCachePayload {
 }
 
 export function getCachedPauseStatus(phone?: string): CacheEntry<PauseStatusCachePayload> | null {
-  const key = phone ? `${CACHE_KEYS.PAUSE_STATUS}_${phone.replace(/[\s\-\(\)\+]/g, '').slice(-10)}` : CACHE_KEYS.PAUSE_STATUS;
+  const cleanPhone = phone !== undefined && phone !== null ? String(phone).replace(/[\s\-\(\)\+]/g, '').slice(-10) : '';
+  const key = cleanPhone ? `${CACHE_KEYS.PAUSE_STATUS}_${cleanPhone}` : CACHE_KEYS.PAUSE_STATUS;
   return getCache<PauseStatusCachePayload>(key);
 }
 
 export function setCachedPauseStatus(phone: string, payload: PauseStatusCachePayload): void {
-  const key = phone ? `${CACHE_KEYS.PAUSE_STATUS}_${phone.replace(/[\s\-\(\)\+]/g, '').slice(-10)}` : CACHE_KEYS.PAUSE_STATUS;
+  const cleanPhone = phone !== undefined && phone !== null ? String(phone).replace(/[\s\-\(\)\+]/g, '').slice(-10) : '';
+  const key = cleanPhone ? `${CACHE_KEYS.PAUSE_STATUS}_${cleanPhone}` : CACHE_KEYS.PAUSE_STATUS;
   setCache(key, payload);
 }
 

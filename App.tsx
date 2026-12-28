@@ -168,8 +168,10 @@ function App() {
           return;
         }
 
+        const sessionPhone = session.phone == null ? '' : String(session.phone);
+
         // 1. Instant Cache Hydration: If cached member data exists, display immediately!
-        const cached = getCachedMember(session.phone);
+        const cached = getCachedMember(sessionPhone);
         let hasDisplayedFromCache = false;
         if (cached && cached.data) {
           setMemberData(cached.data);
@@ -180,7 +182,7 @@ function App() {
 
         // 2. Background Revalidation: Fetch fresh member data asynchronously
         try {
-          const freshMember = await getMemberByPhone(session.phone, portalType);
+          const freshMember = await getMemberByPhone(sessionPhone, portalType);
           if (freshMember) {
             setMemberData(freshMember);
             setCachedMember(freshMember);
@@ -244,7 +246,7 @@ function App() {
 
   const handleLoginSuccess = (data: MemberData, portalType: 'member' | 'hmo' = 'member') => {
     safeStorageSet('hoa_session', JSON.stringify({
-       phone: data.phone.replace(/[\s\-\(\)]/g, ''),
+       phone: String(data.phone ?? '').replace(/[\s\-\(\)]/g, ''),
        portalType: portalType,
        expiry: new Date().getTime() + (30 * 24 * 60 * 60 * 1000)
     }));
@@ -296,7 +298,7 @@ function App() {
     setIsResetMode(false);
 
     safeStorageSet('hoa_session', JSON.stringify({
-       phone: member.phone.replace(/[\s\-\(\)]/g, ''),
+       phone: String(member.phone ?? '').replace(/[\s\-\(\)]/g, ''),
        portalType: portalType,
        expiry: new Date().getTime() + (30 * 24 * 60 * 60 * 1000)
     }));

@@ -86,7 +86,7 @@ export const isStandalone = () => {
  * Utility: Format helpers
  */
 export const getEmailFromPhone = (phone: string) => {
-  const cleanPhone = phone.replace(/[\s\-\(\)]/g, '');
+  const cleanPhone = String(phone ?? '').replace(/[\s\-\(\)]/g, '');
   return `${cleanPhone}@crossfitlagos.app`;
 };
 

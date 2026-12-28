@@ -223,7 +223,7 @@ const PauseMembershipForm: React.FC<PauseMembershipFormProps> = ({ member, onClo
     setError(null);
 
     try {
-      const phone = member.phone.replace(/[\s\-\(\)]/g, '');
+      const phone = String(member.phone ?? '').replace(/[\s\-\(\)]/g, '');
       const response = await fetch(WOD_SCRIPT_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain' },

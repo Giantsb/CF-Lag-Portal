@@ -10,7 +10,7 @@ import CryptoJS from 'crypto-js';
 export const hashPin = (pin: string, salt: string): string => {
   // Clean the salt (phone number) to ensure consistency across logins
   // This removes spaces, dashes, parenthesis, etc.
-  const cleanSalt = salt.replace(/[\s\-\(\)]/g, '');
+  const cleanSalt = String(salt ?? '').replace(/[\s\-\(\)]/g, '');
   
   // Combine PIN and Salt and hash them
   return CryptoJS.SHA256(pin + cleanSalt).toString();

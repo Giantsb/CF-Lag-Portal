@@ -3,12 +3,30 @@ import { SCRIPT_URL, WOD_SCRIPT_URL, HMO_SCRIPT_URL } from '../constants';
 import { MemberData, LoginResponse } from '../types';
 import { hashPin } from '../utils/encryption';
 
+const toSafeString = (value: any): string => (value === null || value === undefined ? '' : String(value));
+
+export function normalizeMemberData(raw: any): MemberData {
+  return {
+    firstName: toSafeString(raw?.firstName),
+    lastName: toSafeString(raw?.lastName),
+    email: toSafeString(raw?.email),
+    phone: toSafeString(raw?.phone),
+    package: toSafeString(raw?.package),
+    amount: toSafeString(raw?.amount),
+    duration: toSafeString(raw?.duration),
+    startDate: toSafeString(raw?.startDate),
+    expirationDate: toSafeString(raw?.expirationDate),
+    status: toSafeString(raw?.status),
+    pauseDays: toSafeString(raw?.pauseDays)
+  };
+}
+
 /**
  * Normalizes a phone number by returning an ordered list of lookup candidates
  * (trimmed input, digits-only, and variants with/without a leading '0' or '234' prefix).
  */
 export function getPhoneCandidates(phone: string): string[] {
-  const trimmed = (phone || '').trim();
+  const trimmed = toSafeString(phone).trim();
   const digits = trimmed.replace(/\D/g, '');
   const candidates: string[] = [];
 
@@ -257,7 +275,7 @@ export async function loginMember(
     if (result?.success) {
       if (result.invalidPin) return { success: false, error: 'Invalid PIN. Please try again.', invalidPin: true };
       if (result.needsPin) return { success: true, needsSetup: true };
-      return { success: true, member: result.member };
+      return { success: true, member: result.member ? normalizeMemberData(result.member) : result.member };
     }
 
     return {
@@ -295,7 +313,7 @@ export async function getMemberByPhone(phone: string, portalType: 'member' | 'hm
       portalType,
       (res) => !(res?.success && res?.member)
     );
-    return (result?.success && result?.member) ? result.member : null;
+    return (result?.success && result?.member) ? normalizeMemberData(result.member) : null;
   } catch (err: any) {
     return null;
   }
